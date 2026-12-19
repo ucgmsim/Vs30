@@ -57,6 +57,10 @@ def normalise_weights(weights: dict):
         return weights
 
 
+# Two depths closer than this are one layer boundary (1e-9 m: far below any logged depth, far above rounding).
+BOUNDARY_TOLERANCE_M = 1e-9
+
+
 def split_layers_at_depths(
     layers: pd.DataFrame, depths_to_split_at: np.ndarray
 ) -> pd.DataFrame:
@@ -99,6 +103,13 @@ def split_layers_at_depths(
 
     bottoms = np.cumsum(values[:, 0])
     interior_depths = depth_values[(depth_values > 0) & (depth_values < bottoms[-1])]
+    # A depth that is a layer bottom but for rounding splits nothing. Layers that were split at a
+    # depth earlier sum to that depth only to the last digit, and a second split there would add
+    # a layer of no thickness.
+    interior_depths = interior_depths[
+        np.abs(interior_depths[:, None] - bottoms[None, :]).min(axis=1)
+        > BOUNDARY_TOLERANCE_M
+    ]
     split_bottoms = np.union1d(bottoms, interior_depths)
     indices = np.searchsorted(bottoms, split_bottoms, side="left")
     result = layers.iloc[indices].copy().reset_index(drop=True)
@@ -146,7 +157,7 @@ def effective_stress_from_layers(
     thicknesses = layers["layer_thickness_m"].to_numpy(dtype=float)
     bottoms = np.cumsum(thicknesses)
     unit_weights = np.where(
-        bottoms <= groundwater_level,
+        bottoms <= groundwater_level + BOUNDARY_TOLERANCE_M,
         layers["unsaturated_unit_weight_kN/m3"].to_numpy(dtype=float),
         layers["saturated_unit_weight_kN/m3"].to_numpy(dtype=float),
     )
